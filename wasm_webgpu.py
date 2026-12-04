@@ -40,6 +40,11 @@ mac_browsers = [
     ('Safari Technology Preview', '/Applications/Safari Technology Preview.app'),
 ]
 
+# Builders whose worker has an Emscripten SDK already set up in ~/emsdk. For these builders, no emsdk
+# is cloned into the build directory, and the Emscripten SDK is not downloaded again: the builder
+# uses the SDK that is active in ~/emsdk. The test browsers are still installed with emsdk.
+preinstalled_emsdk_builders = {'wasm_webgpu mac27.2 arm64'}
+
 # (name, test.py args). Each of these is one full run of test.py in each browser, i.e. every test
 # of the suite built and run in each of the three optimization modes of test.py.
 test_variants = [
@@ -140,9 +145,19 @@ class WasmWebGpuTestStep(steps.ShellCommand):
         return {'step': f'{text} (failures={o.num_total - o.num_passed}, passed={o.num_passed})', 'build': text}
 
 
-def create_build_factory(os, emsdk_branch):
+def create_build_factory(os, emsdk_branch, preinstalled=False):
     win = os == 'win'
+    # If preinstalled, emsdk is the one in ~/emsdk, not a clone in the build directory.
     emsdk_cmd = 'emsdk' if win else './emsdk'
+    emsdk_root = '"$HOME/emsdk"' if preinstalled else '.'
+    # The directory whose browsers this builder runs, for killing the ones that tests left behind.
+    browser_root = '$HOME/emsdk' if preinstalled else '$PWD'
+
+    def emsdk_command(args):
+        """Returns the command to run 'emsdk <args>', where args is a list of words."""
+        if preinstalled:
+            return ['bash', '-c', '"$HOME/emsdk/emsdk" ' + ' '.join(args)]
+        return [emsdk_cmd] + args
 
     def python_cmd(args, cwd=None):
         """Returns the command to run 'python <args>' in the Python and environment of emsdk."""
@@ -150,7 +165,7 @@ def create_build_factory(os, emsdk_branch):
             # %EMSDK_PYTHON% cannot be used here: cmd.exe expands it when it parses the command
             # line, which is before emsdk_env has set it. The same goes for %EMTEST_BROWSER%.
             return 'emsdk_env && ' + (f'cd {cwd} && ' if cwd else '') + f'cmd /v:on /c call "!EMSDK_PYTHON!" {args}'
-        script = 'source ./emsdk_env.sh; '
+        script = f'source {emsdk_root}/emsdk_env.sh; '
         if os == 'linux':
             script += 'export EMSDK_PYTHON=~/.pyenv/versions/3.13.3/bin/python3; '
         if cwd:
@@ -179,7 +194,7 @@ def create_build_factory(os, emsdk_branch):
                    "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.CommandLine -like ('*' + $d + '\\*emrun.py*') } "
                    '| ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"')
         else:
-            script = 'pkill -9 -f "$PWD/firefox/"; pkill -9 -f "$PWD/chrome/"; '
+            script = f'pkill -9 -f "{browser_root}/firefox/"; pkill -9 -f "{browser_root}/chrome/"; '
             if os == 'mac':
                 # The [S] is there so that the pattern does not match the command line of this script itself.
                 script += 'pkill -9 -f "/Applications/[S]afari( Technology Preview)?\\.app/"; '
@@ -189,8 +204,9 @@ def create_build_factory(os, emsdk_branch):
                                            hideStepIf=lambda results, s: results == SUCCESS))
 
     factory = util.BuildFactory()
-    factory.addStep(steps.Git(name='git emsdk', repourl='https://github.com/emscripten-core/emsdk.git', branch=emsdk_branch,
-                              mode='incremental', haltOnFailure=True, alwaysUseLatest=True))
+    if not preinstalled:
+        factory.addStep(steps.Git(name='git emsdk', repourl='https://github.com/emscripten-core/emsdk.git', branch=emsdk_branch,
+                                  mode='incremental', haltOnFailure=True, alwaysUseLatest=True))
     factory.addStep(steps.Git(name='git wasm_webgpu', repourl=wasm_webgpu_repo, branch=wasm_webgpu_branch,
                               workdir='build/wasm_webgpu', mode='incremental', haltOnFailure=True))
 
@@ -205,9 +221,14 @@ def create_build_factory(os, emsdk_branch):
         factory.addStep(steps.ShellCommand(name='install emsdk python', command=cmd, haltOnFailure=True,
                                            hideStepIf=lambda results, s: results == SUCCESS))
 
-    factory.addStep(steps.ShellCommand(name='emsdk install', command=[emsdk_cmd, 'install', emscripten_sdk] + emsdk_browsers,
-                                       haltOnFailure=True, timeout=60*60))
-    factory.addStep(steps.ShellCommand(name='emsdk activate', command=[emsdk_cmd, 'activate', emscripten_sdk], haltOnFailure=True))
+    if preinstalled:
+        factory.addStep(steps.ShellCommand(name='emsdk install browsers', command=emsdk_command(['install'] + emsdk_browsers),
+                                           haltOnFailure=True, timeout=60*60))
+        factory.addStep(steps.ShellCommand(name='emsdk activate sdk-main-64bit', command=emsdk_command(['activate', 'sdk-main-64bit']), haltOnFailure=True))
+    else:
+        factory.addStep(steps.ShellCommand(name='emsdk install', command=[emsdk_cmd, 'install', emscripten_sdk] + emsdk_browsers,
+                                           haltOnFailure=True, timeout=60*60))
+        factory.addStep(steps.ShellCommand(name='emsdk activate', command=[emsdk_cmd, 'activate', emscripten_sdk], haltOnFailure=True))
 
     # Without psutil, emrun cannot detect that the browser closed after a test called window.close(),
     # and every test would run into the test timeout.
@@ -226,7 +247,7 @@ def create_build_factory(os, emsdk_branch):
     for browser_name, emsdk_package, app in browsers:
         if emsdk_package:
             # Activating the browser makes emsdk_env set the path of its executable to EMTEST_BROWSER.
-            factory.addStep(steps.ShellCommand(name=f'emsdk activate {emsdk_package}', command=[emsdk_cmd, 'activate', emsdk_package],
+            factory.addStep(steps.ShellCommand(name=f'emsdk activate {emsdk_package}', command=emsdk_command(['activate', emsdk_package]),
                                                haltOnFailure=True, hideStepIf=lambda results, s: results == SUCCESS))
             browser_arg = '"!EMTEST_BROWSER!"' if win else '"$EMTEST_BROWSER"'
             is_installed = True
@@ -253,7 +274,7 @@ def create_build_factory(os, emsdk_branch):
             i += 1
 
         if emsdk_package:
-            factory.addStep(steps.ShellCommand(name=f'emsdk deactivate {emsdk_package}', command=[emsdk_cmd, 'deactivate', emsdk_package],
+            factory.addStep(steps.ShellCommand(name=f'emsdk deactivate {emsdk_package}', command=emsdk_command(['deactivate', emsdk_package]),
                                                warnOnFailure=True, flunkOnFailure=False, hideStepIf=lambda results, s: results == SUCCESS))
 
     return factory
@@ -274,4 +295,5 @@ def add_to_config(c, emsdk_branch):
                                 builderNames=builder_names))
 
     for name, worker, os in builders:
-        c['builders'].append(util.BuilderConfig(name=name, workernames=[worker], factory=create_build_factory(os, emsdk_branch)))
+        c['builders'].append(util.BuilderConfig(name=name, workernames=[worker],
+                                                factory=create_build_factory(os, emsdk_branch, name in preinstalled_emsdk_builders)))

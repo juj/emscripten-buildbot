@@ -145,7 +145,7 @@ class WasmWebGpuTestStep(steps.ShellCommand):
         return {'step': f'{text} (failures={o.num_total - o.num_passed}, passed={o.num_passed})', 'build': text}
 
 
-def create_build_factory(os, emsdk_branch, preinstalled=False):
+def create_build_factory(os, emsdk_branch, node_package, preinstalled=False):
     win = os == 'win'
     # If preinstalled, emsdk is the one in ~/emsdk, not a clone in the build directory.
     emsdk_cmd = 'emsdk' if win else './emsdk'
@@ -222,7 +222,9 @@ def create_build_factory(os, emsdk_branch, preinstalled=False):
                                            hideStepIf=lambda results, s: results == SUCCESS))
 
     if preinstalled:
-        factory.addStep(steps.ShellCommand(name='emsdk install browsers', command=emsdk_command(['install'] + emsdk_browsers),
+        # emsdk installs chrome-stable with npx, so it needs a Node.js that emsdk has installed (the
+        # worker has none in PATH). Install the one that sdk-main-64bit uses, before the browsers.
+        factory.addStep(steps.ShellCommand(name='emsdk install browsers', command=emsdk_command(['install', node_package] + emsdk_browsers),
                                            haltOnFailure=True, timeout=60*60))
         factory.addStep(steps.ShellCommand(name='emsdk activate sdk-main-64bit', command=emsdk_command(['activate', 'sdk-main-64bit']), haltOnFailure=True))
     else:
@@ -280,7 +282,7 @@ def create_build_factory(os, emsdk_branch, preinstalled=False):
     return factory
 
 
-def add_to_config(c, emsdk_branch):
+def add_to_config(c, emsdk_branch, node_package):
     builder_names = [name for name, worker, os in builders]
 
     c['change_source'].append(changes.GitPoller(wasm_webgpu_repo, workdir='gitpoller-workdir-wasm_webgpu',
@@ -296,4 +298,4 @@ def add_to_config(c, emsdk_branch):
 
     for name, worker, os in builders:
         c['builders'].append(util.BuilderConfig(name=name, workernames=[worker],
-                                                factory=create_build_factory(os, emsdk_branch, name in preinstalled_emsdk_builders)))
+                                                factory=create_build_factory(os, emsdk_branch, node_package, name in preinstalled_emsdk_builders)))

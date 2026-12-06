@@ -224,9 +224,9 @@ def create_build_factory(os, emsdk_branch, node_package, preinstalled=False):
     if preinstalled:
         # emsdk installs chrome-stable with npx, so it needs a Node.js that emsdk has installed (the
         # worker has none in PATH). Install the one that sdk-main-64bit uses, before the browsers.
-        factory.addStep(steps.ShellCommand(name='emsdk install browsers', command=emsdk_command(['install', node_package, 'python-3.13.3-64bit'] + emsdk_browsers),
+        factory.addStep(steps.ShellCommand(name='emsdk install browsers', command=emsdk_command(['install', node_package] + emsdk_browsers),
                                            haltOnFailure=True, timeout=60*60))
-        factory.addStep(steps.ShellCommand(name='emsdk activate sdk-main-64bit', command=emsdk_command(['activate', node_package, 'python-3.13.3-64bit']), haltOnFailure=True))
+        factory.addStep(steps.ShellCommand(name='emsdk activate sdk-main-64bit', command=emsdk_command(['activate', 'sdk-main-64bit']), haltOnFailure=True))
     else:
         factory.addStep(steps.ShellCommand(name='emsdk install', command=[emsdk_cmd, 'install', emscripten_sdk] + emsdk_browsers,
                                            haltOnFailure=True, timeout=60*60))

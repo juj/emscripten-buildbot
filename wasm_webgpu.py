@@ -114,6 +114,14 @@ class WasmWebGpuTestStep(steps.ShellCommand):
     def finished_all_tests(self):
         return bool(self.observer.num_total)
 
+    def test_counts(self):
+        """Returns (passed, failed, flaky) for the build badge, see EmscriptenBuild in master.cfg. failed is None if
+        test.py did not run the tests to the end."""
+        o = self.observer
+        if not self.finished_all_tests():
+            return o.num_passed or 0, None, 0
+        return o.num_passed, o.num_total - o.num_passed, 0
+
     @defer.inlineCallbacks
     def run(self):
         cmd = yield self.makeRemoteShellCommand()

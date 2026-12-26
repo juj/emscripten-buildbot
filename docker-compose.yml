@@ -20,6 +20,7 @@ services:
       - ./master.cfg:/buildbot/master.cfg:ro
       - ./wasm_webgpu.py:/buildbot/wasm_webgpu.py:ro
       - ./worker_details.py:/buildbot/worker_details.py:ro
+      - ./clean_emscripten_temp.py:/buildbot/clean_emscripten_temp.py:ro
   db:
     env_file:
       - db.env
